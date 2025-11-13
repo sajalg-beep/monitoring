@@ -1,0 +1,122 @@
+---
+# Enhanced VMAgent with Multi-Backend Remote Write
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: vmagent-multi-remote-write
+  namespace: monitoring
+  labels:
+    app: vmagent-multi-remote-write
+spec:
+  serviceName: vmagent-multi-remote-write
+  replicas: 2
+  selector:
+    matchLabels:
+      app: vmagent-multi-remote-write
+  template:
+    metadata:
+      labels:
+        app: vmagent-multi-remote-write
+    spec:
+      serviceAccountName: victoria-metrics
+      containers:
+      - name: vmagent
+        image: victoriametrics/vmagent:v1.97.1
+        imagePullPolicy: IfNotPresent
+        args:
+        - -httpListenAddr=:8429
+        - -promscrape.config=/config/scrape.yml
+
+        # Remote write to Victoria Metrics
+        - -remoteWrite.url=http://vminsert.monitoring.svc.cluster.local:8480/insert/0/prometheus/api/v1/write
+        - -remoteWrite.tmpDataPath=/tmpData/vm
+        - -remoteWrite.label=backend=victoria-metrics
+
+        # Remote write to Mimir
+        - -remoteWrite.url=http://mimir-distributor.monitoring.svc.cluster.local:8080/api/v1/push
+        - -remoteWrite.tmpDataPath=/tmpData/mimir
+        - -remoteWrite.label=backend=mimir
+        - -remoteWrite.headers=X-Scope-OrgID:tenant-1
+
+        # Remote write to Thanos
+        - -remoteWrite.url=http://thanos-receiver-lb.thanos.svc.cluster.local:19291/api/v1/receive
+        - -remoteWrite.tmpDataPath=/tmpData/thanos
+        - -remoteWrite.label=backend=thanos
+        - -remoteWrite.label=replica=vmagent-$(POD_NAME)
+
+        # General settings
+        - -remoteWrite.maxDiskUsagePerURL=10GB
+        - -memory.allowedPercent=80
+        - -promscrape.maxScrapeSize=128MB
+        - -loggerLevel=INFO
+        - -envflag.enable=true
+        - -envflag.prefix=VM_
+
+        # Performance tuning
+        - -remoteWrite.queues=8
+        - -remoteWrite.maxBlockSize=8MB
+        - -remoteWrite.flushInterval=5s
+        - -remoteWrite.maxRowsPerBlock=10000
+
+        env:
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        ports:
+        - containerPort: 8429
+          name: http
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8429
+          initialDelaySeconds: 30
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8429
+          initialDelaySeconds: 5
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 1000m
+            memory: 2Gi
+          limits:
+            cpu: 2000m
+            memory: 4Gi
+        volumeMounts:
+        - name: config
+          mountPath: /config
+        - name: tmpdata
+          mountPath: /tmpData
+      volumes:
+      - name: config
+        configMap:
+          name: vmagent-config
+  volumeClaimTemplates:
+  - metadata:
+      name: tmpdata
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      storageClassName: pd-ssd
+      resources:
+        requests:
+          storage: 100Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vmagent-multi-remote-write
+  namespace: monitoring
+  labels:
+    app: vmagent-multi-remote-write
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: 8429
+    targetPort: 8429
+  selector:
+    app: vmagent-multi-remote-write

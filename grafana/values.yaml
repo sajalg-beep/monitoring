@@ -1,0 +1,293 @@
+# Grafana - Enterprise Configuration
+# Integrated with Victoria Metrics, Mimir, and Thanos
+
+grafana:
+  replicas: 2
+
+  image:
+    repository: grafana/grafana
+    tag: "10.3.0"
+    pullPolicy: IfNotPresent
+
+  podAnnotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "3000"
+    prometheus.io/path: "/metrics"
+
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+          topologyKey: kubernetes.io/hostname
+
+  persistence:
+    enabled: true
+    storageClassName: pd-ssd
+    size: 20Gi
+    accessModes:
+    - ReadWriteOnce
+
+  admin:
+    existingSecret: grafana-admin-credentials
+    userKey: admin-user
+    passwordKey: admin-password
+
+  env:
+    GF_INSTALL_PLUGINS: grafana-piechart-panel,grafana-clock-panel,grafana-simple-json-datasource,redis-datasource
+    GF_SERVER_ROOT_URL: https://grafana.example.com
+    GF_AUTH_ANONYMOUS_ENABLED: "false"
+    GF_AUTH_BASIC_ENABLED: "true"
+    GF_AUTH_DISABLE_LOGIN_FORM: "false"
+    GF_SECURITY_ADMIN_USER: admin
+    GF_USERS_ALLOW_SIGN_UP: "false"
+    GF_ALERTING_ENABLED: "true"
+    GF_UNIFIED_ALERTING_ENABLED: "true"
+    GF_FEATURE_TOGGLES_ENABLE: "ngalert"
+
+  grafana.ini:
+    server:
+      domain: grafana.example.com
+      root_url: https://grafana.example.com
+      serve_from_sub_path: false
+      enable_gzip: true
+
+    database:
+      type: postgres
+      host: postgres.monitoring.svc.cluster.local:5432
+      name: grafana
+      user: grafana
+      password: $__file{/etc/secrets/db-password}
+      ssl_mode: require
+      max_idle_conn: 2
+      max_open_conn: 50
+      conn_max_lifetime: 14400
+
+    session:
+      provider: redis
+      provider_config: addr=redis.monitoring.svc.cluster.local:6379,pool_size=100,db=0
+
+    security:
+      admin_user: admin
+      admin_password: $__file{/etc/secrets/admin-password}
+      secret_key: $__file{/etc/secrets/secret-key}
+      disable_gravatar: true
+      cookie_secure: true
+      cookie_samesite: strict
+      strict_transport_security: true
+
+    auth:
+      disable_login_form: false
+      oauth_auto_login: false
+
+    auth.generic_oauth:
+      enabled: false
+      # Configure OAuth if needed
+
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+
+    log:
+      mode: console
+      level: info
+      filters: rendering:debug
+
+    metrics:
+      enabled: true
+      interval_seconds: 30
+
+    alerting:
+      enabled: true
+      execute_alerts: true
+
+    unified_alerting:
+      enabled: true
+      ha_listen_address: "0.0.0.0:9094"
+      ha_advertise_address: "${POD_IP}:9094"
+      ha_peers: "grafana-0.grafana.monitoring.svc.cluster.local:9094,grafana-1.grafana.monitoring.svc.cluster.local:9094"
+      ha_peer_timeout: 15s
+
+  datasources:
+    datasources.yaml:
+      apiVersion: 1
+      datasources:
+      # Victoria Metrics
+      - name: VictoriaMetrics
+        type: prometheus
+        uid: victoria-metrics
+        access: proxy
+        url: http://vmselect.monitoring.svc.cluster.local:8481/select/0/prometheus
+        isDefault: true
+        editable: false
+        jsonData:
+          timeInterval: 30s
+          queryTimeout: 300s
+          httpMethod: POST
+          customQueryParameters: ""
+          manageAlerts: true
+          prometheusType: Prometheus
+          prometheusVersion: 2.40.0
+          cacheLevel: High
+          incrementalQuerying: true
+          disableRecordingRules: false
+
+      # Grafana Mimir
+      - name: Mimir
+        type: prometheus
+        uid: mimir
+        access: proxy
+        url: http://mimir-query-frontend.monitoring.svc.cluster.local:8080/prometheus
+        editable: false
+        jsonData:
+          timeInterval: 30s
+          queryTimeout: 300s
+          httpMethod: POST
+          customQueryParameters: ""
+          httpHeaderName1: "X-Scope-OrgID"
+        secureJsonData:
+          httpHeaderValue1: "tenant-1"
+
+      # Thanos Query
+      - name: Thanos
+        type: prometheus
+        uid: thanos
+        access: proxy
+        url: http://thanos-query-frontend.thanos.svc.cluster.local:9090
+        editable: false
+        jsonData:
+          timeInterval: 30s
+          queryTimeout: 600s
+          httpMethod: POST
+          customQueryParameters: "partial_response=true"
+          prometheusType: Thanos
+          prometheusVersion: 0.34.0
+
+      # ClickHouse for logs/analytics
+      - name: ClickHouse
+        type: vertamedia-clickhouse-datasource
+        uid: clickhouse
+        access: proxy
+        url: http://clickhouse-onprem.external:8123
+        editable: false
+        jsonData:
+          defaultDatabase: default
+          usePOST: true
+
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+      - name: 'default'
+        orgId: 1
+        folder: ''
+        type: file
+        disableDeletion: false
+        updateIntervalSeconds: 30
+        allowUiUpdates: true
+        options:
+          path: /var/lib/grafana/dashboards/default
+      - name: 'kubernetes'
+        orgId: 1
+        folder: 'Kubernetes'
+        type: file
+        disableDeletion: false
+        updateIntervalSeconds: 30
+        allowUiUpdates: true
+        options:
+          path: /var/lib/grafana/dashboards/kubernetes
+      - name: 'kafka'
+        orgId: 1
+        folder: 'Kafka'
+        type: file
+        disableDeletion: false
+        updateIntervalSeconds: 30
+        allowUiUpdates: true
+        options:
+          path: /var/lib/grafana/dashboards/kafka
+      - name: 'clickhouse'
+        orgId: 1
+        folder: 'ClickHouse'
+        type: file
+        disableDeletion: false
+        updateIntervalSeconds: 30
+        allowUiUpdates: true
+        options:
+          path: /var/lib/grafana/dashboards/clickhouse
+
+  dashboards:
+    default:
+      victoria-metrics:
+        gnetId: 10229
+        revision: 31
+        datasource: VictoriaMetrics
+      thanos-overview:
+        gnetId: 11022
+        revision: 1
+        datasource: Thanos
+      mimir-writes:
+        gnetId: 15983
+        revision: 1
+        datasource: Mimir
+      mimir-reads:
+        gnetId: 15984
+        revision: 1
+        datasource: Mimir
+    kubernetes:
+      cluster-monitoring:
+        gnetId: 7249
+        revision: 1
+        datasource: VictoriaMetrics
+      pod-monitoring:
+        gnetId: 6417
+        revision: 1
+        datasource: VictoriaMetrics
+    kafka:
+      kafka-overview:
+        gnetId: 7589
+        revision: 5
+        datasource: VictoriaMetrics
+    clickhouse:
+      clickhouse-overview:
+        gnetId: 14192
+        revision: 1
+        datasource: ClickHouse
+
+  service:
+    type: ClusterIP
+    port: 80
+    targetPort: 3000
+
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+      nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+      nginx.ingress.kubernetes.io/ssl-protocols: "TLSv1.2 TLSv1.3"
+    hosts:
+    - grafana.example.com
+    tls:
+    - secretName: grafana-tls
+      hosts:
+      - grafana.example.com
+
+  serviceAccount:
+    create: true
+    name: grafana
+
+  serviceMonitor:
+    enabled: true
+    interval: 30s
+    scrapeTimeout: 10s

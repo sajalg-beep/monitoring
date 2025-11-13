@@ -1,0 +1,186 @@
+---
+# Kafka Exporter for On-Prem Kafka Cluster Monitoring
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kafka-exporter-config
+  namespace: monitoring
+data:
+  kafka-brokers: "kafka-broker-1.onprem.local:9092,kafka-broker-2.onprem.local:9092,kafka-broker-3.onprem.local:9092"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-exporter
+  namespace: monitoring
+  labels:
+    app: kafka-exporter
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9308"
+    prometheus.io/path: "/metrics"
+spec:
+  type: ClusterIP
+  ports:
+  - name: metrics
+    port: 9308
+    targetPort: 9308
+  selector:
+    app: kafka-exporter
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka-exporter
+  namespace: monitoring
+  labels:
+    app: kafka-exporter
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: kafka-exporter
+  template:
+    metadata:
+      labels:
+        app: kafka-exporter
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9308"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+      - name: kafka-exporter
+        image: danielqsj/kafka-exporter:v1.7.0
+        args:
+        - --kafka.server=$(KAFKA_BROKERS)
+        - --kafka.version=3.5.0
+        - --sasl.enabled=false
+        - --tls.enabled=false
+        - --topic.filter=.*
+        - --group.filter=.*
+        - --web.listen-address=:9308
+        - --web.telemetry-path=/metrics
+        - --log.level=info
+        - --concurrent.enable=true
+        - --offset.show-all=true
+        env:
+        - name: KAFKA_BROKERS
+          valueFrom:
+            configMapKeyRef:
+              name: kafka-exporter-config
+              key: kafka-brokers
+        ports:
+        - containerPort: 9308
+          name: metrics
+        livenessProbe:
+          httpGet:
+            path: /metrics
+            port: 9308
+          initialDelaySeconds: 30
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /metrics
+            port: 9308
+          initialDelaySeconds: 15
+          periodSeconds: 10
+        resources:
+          requests:
+            cpu: 200m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+---
+# JMX Exporter for Kafka JMX Metrics
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-jmx-exporter
+  namespace: monitoring
+  labels:
+    app: kafka-jmx-exporter
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "5556"
+    prometheus.io/path: "/metrics"
+spec:
+  type: ClusterIP
+  ports:
+  - name: metrics
+    port: 5556
+    targetPort: 5556
+  selector:
+    app: kafka-jmx-exporter
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka-jmx-exporter
+  namespace: monitoring
+  labels:
+    app: kafka-jmx-exporter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kafka-jmx-exporter
+  template:
+    metadata:
+      labels:
+        app: kafka-jmx-exporter
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "5556"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+      - name: jmx-exporter
+        image: bitnami/jmx-exporter:0.20.0
+        args:
+        - "5556"
+        - "/etc/jmx-exporter/config.yml"
+        ports:
+        - containerPort: 5556
+          name: metrics
+        volumeMounts:
+        - name: config
+          mountPath: /etc/jmx-exporter
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 200m
+            memory: 256Mi
+      volumes:
+      - name: config
+        configMap:
+          name: kafka-jmx-config
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kafka-jmx-config
+  namespace: monitoring
+data:
+  config.yml: |-
+    hostPort: kafka-broker-1.onprem.local:9999
+    lowercaseOutputName: true
+    lowercaseOutputLabelNames: true
+    ssl: false
+    rules:
+    - pattern: kafka.server<type=(.+), name=(.+), clientId=(.+), topic=(.+), partition=(.*)><>Value
+      name: kafka_server_$1_$2
+      type: GAUGE
+      labels:
+        clientId: "$3"
+        topic: "$4"
+        partition: "$5"
+    - pattern: kafka.server<type=(.+), name=(.+), clientId=(.+), brokerHost=(.+), brokerPort=(.+)><>Value
+      name: kafka_server_$1_$2
+      type: GAUGE
+      labels:
+        clientId: "$3"
+        broker: "$4:$5"

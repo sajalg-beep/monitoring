@@ -1,0 +1,109 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mimir-store-gateway
+  namespace: monitoring
+  labels:
+    app: mimir-store-gateway
+spec:
+  clusterIP: None
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080
+  - name: grpc
+    port: 9095
+    targetPort: 9095
+  - name: gossip
+    port: 7946
+    targetPort: 7946
+  selector:
+    app: mimir-store-gateway
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mimir-store-gateway
+  namespace: monitoring
+  labels:
+    app: mimir-store-gateway
+spec:
+  serviceName: mimir-store-gateway
+  replicas: 3
+  selector:
+    matchLabels:
+      app: mimir-store-gateway
+  template:
+    metadata:
+      labels:
+        app: mimir-store-gateway
+        gossip_ring_member: "true"
+    spec:
+      serviceAccountName: mimir
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app: mimir-store-gateway
+            topologyKey: kubernetes.io/hostname
+      containers:
+      - name: store-gateway
+        image: grafana/mimir:2.11.0
+        args:
+        - -target=store-gateway
+        - -config.file=/etc/mimir/mimir.yaml
+        - -config.expand-env=true
+        ports:
+        - containerPort: 8080
+          name: http
+        - containerPort: 9095
+          name: grpc
+        - containerPort: 7946
+          name: gossip
+        livenessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 180
+          periodSeconds: 10
+          failureThreshold: 20
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 10
+        resources:
+          requests:
+            cpu: 1000m
+            memory: 4Gi
+          limits:
+            cpu: 2000m
+            memory: 8Gi
+        volumeMounts:
+        - name: config
+          mountPath: /etc/mimir
+        - name: runtime-config
+          mountPath: /etc/mimir/overrides.yaml
+          subPath: overrides.yaml
+        - name: storage
+          mountPath: /data
+      volumes:
+      - name: config
+        configMap:
+          name: mimir-config
+      - name: runtime-config
+        configMap:
+          name: mimir-runtime-config
+  volumeClaimTemplates:
+  - metadata:
+      name: storage
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      storageClassName: pd-ssd
+      resources:
+        requests:
+          storage: 50Gi

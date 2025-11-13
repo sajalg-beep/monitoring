@@ -1,0 +1,112 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thanos-store
+  namespace: thanos
+  labels:
+    app: thanos-store
+spec:
+  clusterIP: None
+  ports:
+  - name: http
+    port: 10902
+    targetPort: 10902
+  - name: grpc
+    port: 10901
+    targetPort: 10901
+  selector:
+    app: thanos-store
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: thanos-store
+  namespace: thanos
+  labels:
+    app: thanos-store
+spec:
+  serviceName: thanos-store
+  replicas: 3
+  selector:
+    matchLabels:
+      app: thanos-store
+  template:
+    metadata:
+      labels:
+        app: thanos-store
+    spec:
+      serviceAccountName: thanos
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app: thanos-store
+            topologyKey: kubernetes.io/hostname
+      containers:
+      - name: thanos-store
+        image: quay.io/thanos/thanos:v0.34.0
+        args:
+        - store
+        - --log.level=info
+        - --log.format=json
+        - --grpc-address=0.0.0.0:10901
+        - --http-address=0.0.0.0:10902
+        - --data-dir=/var/thanos/store
+        - --objstore.config-file=/etc/thanos/objstore.yml
+        - --sync-block-duration=3m
+        - --block-sync-concurrency=20
+        - --store.grpc.series-max-concurrency=100
+        - --ignore-deletion-marks-delay=24h
+        - --store.index-cache-size=2GB
+        - --store.caching-bucket.config=
+            type: MEMCACHED
+            config:
+              addresses: [memcached-thanos.thanos.svc.cluster.local:11211]
+              max_idle_connections: 100
+              max_async_concurrency: 20
+              max_item_size: 1048576
+        ports:
+        - containerPort: 10902
+          name: http
+        - containerPort: 10901
+          name: grpc
+        livenessProbe:
+          httpGet:
+            path: /-/healthy
+            port: 10902
+          initialDelaySeconds: 30
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /-/ready
+            port: 10902
+          initialDelaySeconds: 60
+          periodSeconds: 30
+        resources:
+          requests:
+            cpu: 1000m
+            memory: 4Gi
+          limits:
+            cpu: 2000m
+            memory: 8Gi
+        volumeMounts:
+        - name: objstore-config
+          mountPath: /etc/thanos
+        - name: data
+          mountPath: /var/thanos/store
+      volumes:
+      - name: objstore-config
+        secret:
+          secretName: thanos-objstore-config
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      storageClassName: pd-ssd
+      resources:
+        requests:
+          storage: 50Gi

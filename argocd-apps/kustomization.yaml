@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- monitoring-stack.yaml
+
+# Deploy in order: Base -> Victoria Metrics -> Mimir -> Thanos -> Grafana -> Exporters
+commonAnnotations:
+  argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true

@@ -1,0 +1,50 @@
+---
+# ServiceMonitor for VMAgent to scrape Kafka metrics
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vmagent-kafka-scrape
+  namespace: monitoring
+data:
+  kafka-scrape.yml: |
+    - job_name: 'kafka-exporter'
+      static_configs:
+      - targets:
+        - kafka-exporter.monitoring.svc.cluster.local:9308
+        labels:
+          service: kafka
+          environment: production
+          location: on-prem
+      metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'kafka_.*'
+        action: keep
+
+    - job_name: 'kafka-jmx'
+      static_configs:
+      - targets:
+        - kafka-jmx-exporter.monitoring.svc.cluster.local:5556
+        labels:
+          service: kafka-jmx
+          environment: production
+          location: on-prem
+      metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'kafka_.*'
+        action: keep
+
+    # If you have Kafka Connect
+    - job_name: 'kafka-connect'
+      static_configs:
+      - targets:
+        - kafka-connect-1.onprem.local:8083
+        - kafka-connect-2.onprem.local:8083
+        labels:
+          service: kafka-connect
+          environment: production
+          location: on-prem
+      metrics_path: /metrics
+      metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'kafka_connect_.*'
+        action: keep

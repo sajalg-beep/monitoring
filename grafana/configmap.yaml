@@ -1,0 +1,81 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasources
+  namespace: monitoring
+data:
+  datasources.yaml: |-
+    apiVersion: 1
+    datasources:
+    # Victoria Metrics - Default datasource
+    - name: VictoriaMetrics
+      type: prometheus
+      uid: victoria-metrics
+      access: proxy
+      url: http://vmselect.monitoring.svc.cluster.local:8481/select/0/prometheus
+      isDefault: true
+      editable: false
+      jsonData:
+        timeInterval: 30s
+        queryTimeout: 300s
+        httpMethod: POST
+        manageAlerts: true
+        prometheusType: Prometheus
+        prometheusVersion: 2.40.0
+
+    # Grafana Mimir
+    - name: Mimir
+      type: prometheus
+      uid: mimir
+      access: proxy
+      url: http://mimir-query-frontend.monitoring.svc.cluster.local:8080/prometheus
+      editable: false
+      jsonData:
+        timeInterval: 30s
+        queryTimeout: 300s
+        httpMethod: POST
+        httpHeaderName1: "X-Scope-OrgID"
+      secureJsonData:
+        httpHeaderValue1: "tenant-1"
+
+    # Thanos Query
+    - name: Thanos
+      type: prometheus
+      uid: thanos
+      access: proxy
+      url: http://thanos-query-frontend.thanos.svc.cluster.local:9090
+      editable: false
+      jsonData:
+        timeInterval: 30s
+        queryTimeout: 600s
+        httpMethod: POST
+        customQueryParameters: "partial_response=true"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards-provisioning
+  namespace: monitoring
+data:
+  dashboards.yaml: |-
+    apiVersion: 1
+    providers:
+    - name: 'default'
+      orgId: 1
+      folder: ''
+      type: file
+      disableDeletion: false
+      updateIntervalSeconds: 30
+      allowUiUpdates: true
+      options:
+        path: /var/lib/grafana/dashboards/default
+    - name: 'kubernetes'
+      orgId: 1
+      folder: 'Kubernetes'
+      type: file
+      disableDeletion: false
+      updateIntervalSeconds: 30
+      allowUiUpdates: true
+      options:
+        path: /var/lib/grafana/dashboards/kubernetes

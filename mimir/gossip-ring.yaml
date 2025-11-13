@@ -1,0 +1,19 @@
+---
+# Headless service for Mimir gossip ring memberlist
+apiVersion: v1
+kind: Service
+metadata:
+  name: mimir-gossip-ring
+  namespace: monitoring
+  labels:
+    app: mimir-gossip-ring
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+  - name: gossip
+    port: 7946
+    protocol: TCP
+    targetPort: 7946
+  selector:
+    gossip_ring_member: "true"

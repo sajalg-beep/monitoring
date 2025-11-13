@@ -1,0 +1,167 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: thanos-receiver-hashrings
+  namespace: thanos
+data:
+  hashrings.json: |-
+    [
+      {
+        "hashring": "default",
+        "endpoints": [
+          "thanos-receiver-0.thanos-receiver.thanos.svc.cluster.local:10901",
+          "thanos-receiver-1.thanos-receiver.thanos.svc.cluster.local:10901",
+          "thanos-receiver-2.thanos-receiver.thanos.svc.cluster.local:10901"
+        ],
+        "tenants": [],
+        "algorithm": "ketama"
+      }
+    ]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thanos-receiver
+  namespace: thanos
+  labels:
+    app: thanos-receiver
+spec:
+  clusterIP: None
+  ports:
+  - name: http
+    port: 10902
+    targetPort: 10902
+  - name: grpc
+    port: 10901
+    targetPort: 10901
+  - name: remote-write
+    port: 19291
+    targetPort: 19291
+  selector:
+    app: thanos-receiver
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thanos-receiver-lb
+  namespace: thanos
+  labels:
+    app: thanos-receiver
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: 10902
+    targetPort: 10902
+  - name: grpc
+    port: 10901
+    targetPort: 10901
+  - name: remote-write
+    port: 19291
+    targetPort: 19291
+  selector:
+    app: thanos-receiver
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: thanos-receiver
+  namespace: thanos
+  labels:
+    app: thanos-receiver
+spec:
+  serviceName: thanos-receiver
+  replicas: 3
+  selector:
+    matchLabels:
+      app: thanos-receiver
+  template:
+    metadata:
+      labels:
+        app: thanos-receiver
+    spec:
+      serviceAccountName: thanos
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app: thanos-receiver
+            topologyKey: kubernetes.io/hostname
+      containers:
+      - name: thanos-receiver
+        image: quay.io/thanos/thanos:v0.34.0
+        args:
+        - receive
+        - --log.level=info
+        - --log.format=json
+        - --grpc-address=0.0.0.0:10901
+        - --http-address=0.0.0.0:10902
+        - --remote-write.address=0.0.0.0:19291
+        - --tsdb.path=/var/thanos/receive
+        - --tsdb.retention=15d
+        - --objstore.config-file=/etc/thanos/objstore.yml
+        - --receive.hashrings-file=/etc/thanos/hashrings.json
+        - --receive.hashrings-algorithm=ketama
+        - --receive.local-endpoint=$(POD_NAME).thanos-receiver.thanos.svc.cluster.local:10901
+        - --receive.replication-factor=2
+        - --label=receive="true"
+        - --label=replica="$(POD_NAME)"
+        env:
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        ports:
+        - containerPort: 10902
+          name: http
+        - containerPort: 10901
+          name: grpc
+        - containerPort: 19291
+          name: remote-write
+        livenessProbe:
+          httpGet:
+            path: /-/healthy
+            port: 10902
+          initialDelaySeconds: 30
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /-/ready
+            port: 10902
+          initialDelaySeconds: 60
+          periodSeconds: 30
+        resources:
+          requests:
+            cpu: 1000m
+            memory: 4Gi
+          limits:
+            cpu: 2000m
+            memory: 8Gi
+        volumeMounts:
+        - name: objstore-config
+          mountPath: /etc/thanos
+          readOnly: true
+        - name: hashrings-config
+          mountPath: /etc/thanos/hashrings.json
+          subPath: hashrings.json
+        - name: data
+          mountPath: /var/thanos/receive
+      volumes:
+      - name: objstore-config
+        secret:
+          secretName: thanos-objstore-config
+      - name: hashrings-config
+        configMap:
+          name: thanos-receiver-hashrings
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      storageClassName: pd-ssd
+      resources:
+        requests:
+          storage: 100Gi

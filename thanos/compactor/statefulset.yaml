@@ -1,0 +1,98 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thanos-compactor
+  namespace: thanos
+  labels:
+    app: thanos-compactor
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: 10902
+    targetPort: 10902
+  selector:
+    app: thanos-compactor
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: thanos-compactor
+  namespace: thanos
+  labels:
+    app: thanos-compactor
+spec:
+  serviceName: thanos-compactor
+  replicas: 1
+  selector:
+    matchLabels:
+      app: thanos-compactor
+  template:
+    metadata:
+      labels:
+        app: thanos-compactor
+    spec:
+      serviceAccountName: thanos
+      containers:
+      - name: thanos-compactor
+        image: quay.io/thanos/thanos:v0.34.0
+        args:
+        - compact
+        - --log.level=info
+        - --log.format=json
+        - --http-address=0.0.0.0:10902
+        - --data-dir=/var/thanos/compact
+        - --objstore.config-file=/etc/thanos/objstore.yml
+        - --retention.resolution-raw=90d
+        - --retention.resolution-5m=180d
+        - --retention.resolution-1h=730d
+        - --consistency-delay=30m
+        - --compact.concurrency=3
+        - --delete-delay=48h
+        - --deduplication.replica-label=replica
+        - --deduplication.replica-label=prometheus_replica
+        - --downsampling.disable=false
+        - --wait
+        ports:
+        - containerPort: 10902
+          name: http
+        livenessProbe:
+          httpGet:
+            path: /-/healthy
+            port: 10902
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          failureThreshold: 10
+        readinessProbe:
+          httpGet:
+            path: /-/ready
+            port: 10902
+          initialDelaySeconds: 60
+          periodSeconds: 30
+        resources:
+          requests:
+            cpu: 2000m
+            memory: 8Gi
+          limits:
+            cpu: 4000m
+            memory: 16Gi
+        volumeMounts:
+        - name: objstore-config
+          mountPath: /etc/thanos
+        - name: data
+          mountPath: /var/thanos/compact
+      volumes:
+      - name: objstore-config
+        secret:
+          secretName: thanos-objstore-config
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      storageClassName: pd-ssd
+      resources:
+        requests:
+          storage: 200Gi

@@ -1,0 +1,48 @@
+# Root Kustomization for entire monitoring stack
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: monitoring
+
+resources:
+# Base resources (namespaces, RBAC)
+- base/namespaces/monitoring.yaml
+- base/rbac/serviceaccounts.yaml
+- base/rbac/clusterroles.yaml
+
+# Victoria Metrics
+- victoria-metrics/vmstorage/statefulset.yaml
+- victoria-metrics/vmselect/deployment.yaml
+- victoria-metrics/vminsert/deployment.yaml
+- victoria-metrics/vmagent/statefulset.yaml
+- victoria-metrics/vmagent/remote-write-statefulset.yaml
+
+# Mimir
+- mimir/mimir-config.yaml
+- mimir/distributor/deployment.yaml
+- mimir/ingester/statefulset.yaml
+- mimir/querier/deployment.yaml
+- mimir/query-frontend/deployment.yaml
+- mimir/store-gateway/statefulset.yaml
+- mimir/compactor/statefulset.yaml
+- mimir/gossip-ring.yaml
+
+# Thanos (namespace: thanos)
+# Note: These will be in a separate kustomization
+
+# Grafana
+- grafana/deployment.yaml
+- grafana/configmap.yaml
+
+# Exporters
+- exporters/kafka/deployment.yaml
+- exporters/kafka/servicemonitor.yaml
+- exporters/clickhouse/deployment.yaml
+- exporters/clickhouse/servicemonitor.yaml
+
+# Remote Write Config
+- remote-write-config.yaml
+
+commonLabels:
+  app.kubernetes.io/managed-by: argocd
+  app.kubernetes.io/part-of: monitoring-stack

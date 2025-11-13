@@ -1,0 +1,169 @@
+---
+# ClickHouse Exporter for On-Prem ClickHouse Monitoring
+apiVersion: v1
+kind: Secret
+metadata:
+  name: clickhouse-credentials
+  namespace: monitoring
+type: Opaque
+stringData:
+  username: "monitoring_user"
+  password: "CHANGE_ME_CLICKHOUSE_PASSWORD"
+  dsn: "http://clickhouse-onprem.external:8123/"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse-exporter
+  namespace: monitoring
+  labels:
+    app: clickhouse-exporter
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9116"
+    prometheus.io/path: "/metrics"
+spec:
+  type: ClusterIP
+  ports:
+  - name: metrics
+    port: 9116
+    targetPort: 9116
+  selector:
+    app: clickhouse-exporter
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: clickhouse-exporter
+  namespace: monitoring
+  labels:
+    app: clickhouse-exporter
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: clickhouse-exporter
+  template:
+    metadata:
+      labels:
+        app: clickhouse-exporter
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9116"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+      - name: clickhouse-exporter
+        image: ghcr.io/clickhouse/clickhouse_exporter:latest
+        args:
+        - -clickhouse.uri=$(CLICKHOUSE_DSN)
+        - -clickhouse.user=$(CLICKHOUSE_USER)
+        - -clickhouse.password=$(CLICKHOUSE_PASSWORD)
+        - -telemetry.address=:9116
+        - -telemetry.endpoint=/metrics
+        env:
+        - name: CLICKHOUSE_DSN
+          valueFrom:
+            secretKeyRef:
+              name: clickhouse-credentials
+              key: dsn
+        - name: CLICKHOUSE_USER
+          valueFrom:
+            secretKeyRef:
+              name: clickhouse-credentials
+              key: username
+        - name: CLICKHOUSE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: clickhouse-credentials
+              key: password
+        ports:
+        - containerPort: 9116
+          name: metrics
+        livenessProbe:
+          httpGet:
+            path: /metrics
+            port: 9116
+          initialDelaySeconds: 30
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /metrics
+            port: 9116
+          initialDelaySeconds: 15
+          periodSeconds: 10
+        resources:
+          requests:
+            cpu: 200m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+---
+# Additional ClickHouse metrics via custom queries
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clickhouse-custom-queries
+  namespace: monitoring
+data:
+  queries.yaml: |-
+    # Custom queries for specific ClickHouse metrics
+    - name: table_sizes
+      query: |
+        SELECT
+          database,
+          table,
+          sum(bytes) as bytes,
+          sum(rows) as rows,
+          max(modification_time) as last_modified
+        FROM system.parts
+        WHERE active = 1
+        GROUP BY database, table
+      labels:
+        - database
+        - table
+      values:
+        - bytes
+        - rows
+
+    - name: replication_lag
+      query: |
+        SELECT
+          database,
+          table,
+          absolute_delay,
+          queue_size
+        FROM system.replicas
+      labels:
+        - database
+        - table
+      values:
+        - absolute_delay
+        - queue_size
+
+    - name: query_performance
+      query: |
+        SELECT
+          query_kind,
+          type,
+          event_time,
+          query_duration_ms,
+          read_rows,
+          read_bytes,
+          result_rows,
+          result_bytes,
+          memory_usage
+        FROM system.query_log
+        WHERE event_time >= now() - INTERVAL 5 MINUTE
+          AND type = 'QueryFinish'
+        ORDER BY event_time DESC
+        LIMIT 1000
+      labels:
+        - query_kind
+        - type
+      values:
+        - query_duration_ms
+        - read_rows
+        - read_bytes
+        - memory_usage

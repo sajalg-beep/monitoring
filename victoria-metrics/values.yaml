@@ -1,0 +1,151 @@
+# Victoria Metrics Cluster - Enterprise Configuration
+# Optimized for high-scale GKE deployment
+
+vmcluster:
+  enabled: true
+
+  # VMStorage - Persistent storage nodes
+  vmstorage:
+    replicaCount: 3
+    retentionPeriod: "90d"
+    resources:
+      requests:
+        cpu: "2000m"
+        memory: "8Gi"
+      limits:
+        cpu: "4000m"
+        memory: "16Gi"
+    persistentVolume:
+      enabled: true
+      storageClass: "pd-ssd"  # GKE SSD persistent disk
+      size: "500Gi"
+    extraArgs:
+      dedup.minScrapeInterval: "30s"
+      loggerLevel: "INFO"
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchExpressions:
+            - key: app
+              operator: In
+              values:
+              - vmstorage
+          topologyKey: kubernetes.io/hostname
+    tolerations: []
+
+  # VMSelect - Query nodes
+  vmselect:
+    replicaCount: 3
+    cacheSizeIndexDBIndexBlocks: "512MB"
+    cacheSizeIndexDBDataBlocks: "1GB"
+    cacheSizeIndexDBTagFilters: "512MB"
+    resources:
+      requests:
+        cpu: "1000m"
+        memory: "4Gi"
+      limits:
+        cpu: "2000m"
+        memory: "8Gi"
+    extraArgs:
+      search.maxQueryDuration: "30m"
+      search.maxConcurrentRequests: "128"
+      loggerLevel: "INFO"
+    service:
+      type: ClusterIP
+      annotations:
+        cloud.google.com/neg: '{"ingress": true}'
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchExpressions:
+              - key: app
+                operator: In
+                values:
+                - vmselect
+            topologyKey: kubernetes.io/hostname
+
+  # VMInsert - Ingestion nodes
+  vminsert:
+    replicaCount: 3
+    resources:
+      requests:
+        cpu: "1000m"
+        memory: "2Gi"
+      limits:
+        cpu: "2000m"
+        memory: "4Gi"
+    extraArgs:
+      maxLabelsPerTimeseries: "50"
+      loggerLevel: "INFO"
+      replicationFactor: "2"
+    service:
+      type: ClusterIP
+      annotations:
+        cloud.google.com/neg: '{"ingress": true}'
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchExpressions:
+              - key: app
+                operator: In
+                values:
+                - vminsert
+            topologyKey: kubernetes.io/hostname
+
+# VMAgent - Scraping and remote write
+vmagent:
+  enabled: true
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "1Gi"
+    limits:
+      cpu: "1000m"
+      memory: "2Gi"
+  persistence:
+    enabled: true
+    storageClass: "pd-ssd"
+    size: "50Gi"
+  remoteWriteUrls:
+    - http://vminsert-victoria-metrics-cluster.monitoring.svc.cluster.local:8480/insert/0/prometheus/api/v1/write
+  extraArgs:
+    memory.allowedPercent: "80"
+    promscrape.maxScrapeSize: "128MB"
+  config:
+    global:
+      scrape_interval: 30s
+      scrape_timeout: 10s
+      external_labels:
+        cluster: "gke-production"
+        environment: "production"
+
+# VMAlert - Alerting and recording rules
+vmalert:
+  enabled: true
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: "200m"
+      memory: "512Mi"
+    limits:
+      cpu: "500m"
+      memory: "1Gi"
+  datasource:
+    url: "http://vmselect-victoria-metrics-cluster.monitoring.svc.cluster.local:8481/select/0/prometheus"
+  notifier:
+    url: "http://alertmanager.monitoring.svc.cluster.local:9093"
+  extraArgs:
+    evaluationInterval: "30s"
+    remoteWrite.url: "http://vminsert-victoria-metrics-cluster.monitoring.svc.cluster.local:8480/insert/0/prometheus/api/v1/write"
+
+serviceAccount:
+  create: true
+  name: victoria-metrics

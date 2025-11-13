@@ -1,0 +1,215 @@
+# Thanos - Enterprise Configuration for Long-term Storage & HA Querying
+# Integrated with Victoria Metrics and Mimir via remote write
+
+objstoreConfig: |-
+  type: GCS
+  config:
+    bucket: "thanos-metrics-production"
+    service_account: ""  # Use Workload Identity
+
+query:
+  enabled: true
+  replicaCount: 3
+  replicaLabel: [replica, prometheus_replica, rule_replica]
+  dnsDiscovery:
+    enabled: true
+    sidecarsService: "thanos-sidecar"
+    sidecarsNamespace: "monitoring"
+  stores:
+  - "dnssrv+_grpc._tcp.thanos-store.thanos.svc.cluster.local"
+  - "dnssrv+_grpc._tcp.thanos-receiver.thanos.svc.cluster.local"
+  - "dnssrv+_grpc._tcp.thanos-ruler.thanos.svc.cluster.local"
+  resources:
+    requests:
+      cpu: 1000m
+      memory: 2Gi
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: query
+          topologyKey: kubernetes.io/hostname
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPU: 75
+    targetMemory: 80
+
+queryFrontend:
+  enabled: true
+  replicaCount: 2
+  config: |-
+    type: IN-MEMORY
+    config:
+      max_size: 2GB
+      max_size_items: 10000
+      validity: 24h
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+
+store:
+  enabled: true
+  replicaCount: 3
+  persistentVolumeClaim:
+    enabled: true
+    storageClass: "pd-ssd"
+    size: 50Gi
+  resources:
+    requests:
+      cpu: 1000m
+      memory: 4Gi
+    limits:
+      cpu: 2000m
+      memory: 8Gi
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: store
+        topologyKey: kubernetes.io/hostname
+  extraArgs:
+  - --sync-block-duration=3m
+  - --block-sync-concurrency=20
+  - --store.grpc.series-max-concurrency=100
+  - --store.index-cache-size=2GB
+  - --store.caching-bucket-config=
+      type: MEMCACHED
+      config:
+        addresses: [memcached-thanos.thanos.svc.cluster.local:11211]
+        max_idle_connections: 100
+        max_async_concurrency: 20
+        max_item_size: 1MiB
+
+compactor:
+  enabled: true
+  replicaCount: 1
+  retentionResolutionRaw: 90d
+  retentionResolution5m: 180d
+  retentionResolution1h: 730d
+  consistencyDelay: 30m
+  persistentVolumeClaim:
+    enabled: true
+    storageClass: "pd-ssd"
+    size: 200Gi
+  resources:
+    requests:
+      cpu: 2000m
+      memory: 8Gi
+    limits:
+      cpu: 4000m
+      memory: 16Gi
+  extraArgs:
+  - --compact.concurrency=3
+  - --delete-delay=48h
+  - --deduplication.replica-label=replica
+  - --deduplication.replica-label=prometheus_replica
+  - --downsampling.disable=false
+
+receiver:
+  enabled: true
+  mode: dual-mode  # Supports both router and ingester
+  replicaCount: 3
+  replicationFactor: 2
+  persistentVolumeClaim:
+    enabled: true
+    storageClass: "pd-ssd"
+    size: 100Gi
+  tsdbRetention: 15d
+  resources:
+    requests:
+      cpu: 1000m
+      memory: 4Gi
+    limits:
+      cpu: 2000m
+      memory: 8Gi
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: receiver
+        topologyKey: kubernetes.io/hostname
+  service:
+    type: ClusterIP
+    additionalPorts:
+    - name: remote-write
+      port: 19291
+      targetPort: 19291
+  extraArgs:
+  - --receive.hashrings-file=/etc/thanos/hashrings.json
+  - --receive.hashrings-algorithm=ketama
+  - --receive.local-endpoint=$(POD_NAME).thanos-receiver.thanos.svc.cluster.local:10901
+  - --label=receive="true"
+  - --label=replica="$(POD_NAME)"
+
+ruler:
+  enabled: true
+  replicaCount: 2
+  replicaLabel: rule_replica
+  alertmanagers:
+  - http://alertmanager.monitoring.svc.cluster.local:9093
+  config: |-
+    groups:
+    - name: thanos_compactor
+      interval: 30s
+      rules:
+      - alert: ThanosCompactorMultipleRunning
+        expr: sum(up{job=~".*thanos-compactor.*"}) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Multiple Thanos Compactor instances running"
+          description: "Multiple Thanos Compactor instances are running"
+  persistence:
+    enabled: true
+    storageClass: "pd-ssd"
+    size: 20Gi
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+
+serviceAccount:
+  create: true
+  name: thanos
+  annotations:
+    iam.gke.io/gcp-service-account: thanos-sa@YOUR_PROJECT.iam.gserviceaccount.com
+
+# Memcached for Thanos Store caching
+memcached:
+  enabled: true
+  replicaCount: 3
+  maxItemMemory: 2048
+  extraArgs:
+  - -I 5m
+  - -c 1024
+  - -t 4
+  resources:
+    requests:
+      cpu: 500m
+      memory: 3Gi
+    limits:
+      cpu: 1000m
+      memory: 3Gi

@@ -1,0 +1,36 @@
+---
+# ServiceMonitor for VMAgent to scrape ClickHouse metrics
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vmagent-clickhouse-scrape
+  namespace: monitoring
+data:
+  clickhouse-scrape.yml: |
+    - job_name: 'clickhouse-exporter'
+      static_configs:
+      - targets:
+        - clickhouse-exporter.monitoring.svc.cluster.local:9116
+        labels:
+          service: clickhouse
+          environment: production
+          location: on-prem
+      metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'clickhouse_.*'
+        action: keep
+
+    # Direct ClickHouse system metrics endpoint (if enabled)
+    - job_name: 'clickhouse-direct'
+      static_configs:
+      - targets:
+        - clickhouse-onprem.external:9363
+        labels:
+          service: clickhouse-direct
+          environment: production
+          location: on-prem
+      metrics_path: /metrics
+      metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: '(ClickHouse.*|clickhouse.*)'
+        action: keep

@@ -1,0 +1,85 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vminsert
+  namespace: monitoring
+  labels:
+    app: vminsert
+  annotations:
+    cloud.google.com/neg: '{"ingress": true}'
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: 8480
+    targetPort: 8480
+  selector:
+    app: vminsert
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vminsert
+  namespace: monitoring
+  labels:
+    app: vminsert
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: vminsert
+  template:
+    metadata:
+      labels:
+        app: vminsert
+    spec:
+      serviceAccountName: victoria-metrics
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: vminsert
+              topologyKey: kubernetes.io/hostname
+      containers:
+      - name: vminsert
+        image: victoriametrics/vminsert:v1.97.1-cluster
+        imagePullPolicy: IfNotPresent
+        args:
+        - -httpListenAddr=:8480
+        - -storageNode=vmstorage-0.vmstorage.monitoring.svc.cluster.local:8400
+        - -storageNode=vmstorage-1.vmstorage.monitoring.svc.cluster.local:8400
+        - -storageNode=vmstorage-2.vmstorage.monitoring.svc.cluster.local:8400
+        - -replicationFactor=2
+        - -maxLabelsPerTimeseries=50
+        - -loggerLevel=INFO
+        - -envflag.enable=true
+        - -envflag.prefix=VM_
+        - -memory.allowedPercent=80
+        ports:
+        - containerPort: 8480
+          name: http
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8480
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          timeoutSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8480
+          initialDelaySeconds: 5
+          periodSeconds: 15
+          timeoutSeconds: 5
+        resources:
+          requests:
+            cpu: 1000m
+            memory: 2Gi
+          limits:
+            cpu: 2000m
+            memory: 4Gi

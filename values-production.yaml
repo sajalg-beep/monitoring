@@ -1,0 +1,95 @@
+# Production Helm Values for Enterprise Monitoring Stack
+# Deploy with: helm install monitoring-stack . -f values-production.yaml -n monitoring
+
+global:
+  environment: production
+  cluster: gke-production
+  region: us-central1
+
+victoria-metrics:
+  enabled: true
+  # See victoria-metrics/values.yaml for detailed configuration
+
+mimir:
+  enabled: true
+  # See mimir/values.yaml for detailed configuration
+
+thanos:
+  enabled: true
+  # See thanos/values.yaml for detailed configuration
+
+grafana:
+  enabled: true
+  # See grafana/values.yaml for detailed configuration
+
+# GCS Configuration for object storage
+gcs:
+  # Create these buckets before deployment:
+  # gsutil mb -p YOUR_PROJECT -c STANDARD -l us-central1 gs://mimir-blocks-production
+  # gsutil mb -p YOUR_PROJECT -c STANDARD -l us-central1 gs://mimir-ruler-production
+  # gsutil mb -p YOUR_PROJECT -c STANDARD -l us-central1 gs://mimir-alertmanager-production
+  # gsutil mb -p YOUR_PROJECT -c STANDARD -l us-central1 gs://thanos-metrics-production
+
+  project: YOUR_PROJECT
+  buckets:
+    mimir_blocks: mimir-blocks-production
+    mimir_ruler: mimir-ruler-production
+    mimir_alertmanager: mimir-alertmanager-production
+    thanos: thanos-metrics-production
+
+# GKE Workload Identity Configuration
+workloadIdentity:
+  enabled: true
+  serviceAccounts:
+    mimir:
+      gcpServiceAccount: mimir-sa@YOUR_PROJECT.iam.gserviceaccount.com
+    thanos:
+      gcpServiceAccount: thanos-sa@YOUR_PROJECT.iam.gserviceaccount.com
+
+# On-Prem Integration
+onPrem:
+  kafka:
+    enabled: true
+    brokers:
+      - kafka-broker-1.onprem.local:9092
+      - kafka-broker-2.onprem.local:9092
+      - kafka-broker-3.onprem.local:9092
+    jmx:
+      enabled: true
+      endpoints:
+        - kafka-broker-1.onprem.local:9999
+        - kafka-broker-2.onprem.local:9999
+        - kafka-broker-3.onprem.local:9999
+
+  clickhouse:
+    enabled: true
+    url: http://clickhouse-onprem.external:8123
+    credentials:
+      username: monitoring_user
+      password: CHANGE_ME_CLICKHOUSE_PASSWORD
+
+# Storage Classes for GKE
+storageClasses:
+  ssd: pd-ssd
+  standard: pd-standard
+
+# Resource Quotas
+resourceQuota:
+  enabled: true
+  hard:
+    requests.cpu: "100"
+    requests.memory: "200Gi"
+    persistentvolumeclaims: "100"
+
+# Network Policies
+networkPolicies:
+  enabled: true
+  ingress:
+    enabled: true
+
+# Monitoring and Alerting
+alerting:
+  enabled: true
+  alertmanager:
+    enabled: true
+    replicas: 3

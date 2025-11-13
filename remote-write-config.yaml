@@ -1,0 +1,176 @@
+# Remote Write Configuration for Multi-Backend Setup
+# This configuration enables sending metrics to Victoria Metrics, Mimir, and Thanos simultaneously
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-remote-write-config
+  namespace: monitoring
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 30s
+      scrape_timeout: 10s
+      evaluation_interval: 30s
+      external_labels:
+        cluster: gke-production
+        environment: production
+        region: us-central1
+
+    # Remote write to multiple backends for redundancy and different use cases
+    remote_write:
+      # Victoria Metrics - Primary fast storage and querying
+      - url: http://vminsert.monitoring.svc.cluster.local:8480/insert/0/prometheus/api/v1/write
+        name: victoria-metrics
+        queue_config:
+          capacity: 10000
+          max_shards: 50
+          min_shards: 10
+          max_samples_per_send: 5000
+          batch_send_deadline: 5s
+          min_backoff: 30ms
+          max_backoff: 5s
+        write_relabel_configs:
+        # Drop high-cardinality metrics if needed
+        - source_labels: [__name__]
+          regex: 'go_gc_duration_seconds.*'
+          action: drop
+
+      # Grafana Mimir - Multi-tenant metrics with global view
+      - url: http://mimir-distributor.monitoring.svc.cluster.local:8080/api/v1/push
+        name: mimir
+        headers:
+          X-Scope-OrgID: tenant-1
+        queue_config:
+          capacity: 10000
+          max_shards: 30
+          min_shards: 5
+          max_samples_per_send: 3000
+          batch_send_deadline: 5s
+        write_relabel_configs:
+        # Add tenant-specific labels
+        - target_label: tenant
+          replacement: tenant-1
+
+      # Thanos Receiver - Long-term storage and historical queries
+      - url: http://thanos-receiver-lb.thanos.svc.cluster.local:19291/api/v1/receive
+        name: thanos
+        queue_config:
+          capacity: 10000
+          max_shards: 20
+          min_shards: 5
+          max_samples_per_send: 2000
+          batch_send_deadline: 10s
+        write_relabel_configs:
+        # Add replica label for deduplication
+        - target_label: replica
+          replacement: prometheus-1
+
+    scrape_configs:
+    # Kubernetes pods with prometheus annotations
+    - job_name: 'kubernetes-pods'
+      kubernetes_sd_configs:
+      - role: pod
+      relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        action: keep
+        regex: true
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+        action: replace
+        target_label: __metrics_path__
+        regex: (.+)
+      - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+        action: replace
+        regex: ([^:]+)(?::\d+)?;(\d+)
+        replacement: $1:$2
+        target_label: __address__
+      - action: labelmap
+        regex: __meta_kubernetes_pod_label_(.+)
+      - source_labels: [__meta_kubernetes_namespace]
+        action: replace
+        target_label: kubernetes_namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        action: replace
+        target_label: kubernetes_pod_name
+
+    # Victoria Metrics components self-monitoring
+    - job_name: 'victoria-metrics'
+      static_configs:
+      - targets:
+        - vmstorage-0.vmstorage.monitoring.svc.cluster.local:8482
+        - vmstorage-1.vmstorage.monitoring.svc.cluster.local:8482
+        - vmstorage-2.vmstorage.monitoring.svc.cluster.local:8482
+        labels:
+          component: vmstorage
+      - targets:
+        - vmselect.monitoring.svc.cluster.local:8481
+        labels:
+          component: vmselect
+      - targets:
+        - vminsert.monitoring.svc.cluster.local:8480
+        labels:
+          component: vminsert
+
+    # Mimir components self-monitoring
+    - job_name: 'mimir'
+      static_configs:
+      - targets:
+        - mimir-distributor.monitoring.svc.cluster.local:8080
+        labels:
+          component: distributor
+      - targets:
+        - mimir-ingester-0.mimir-ingester.monitoring.svc.cluster.local:8080
+        - mimir-ingester-1.mimir-ingester.monitoring.svc.cluster.local:8080
+        - mimir-ingester-2.mimir-ingester.monitoring.svc.cluster.local:8080
+        labels:
+          component: ingester
+
+    # Thanos components self-monitoring
+    - job_name: 'thanos'
+      static_configs:
+      - targets:
+        - thanos-query.thanos.svc.cluster.local:10902
+        labels:
+          component: query
+      - targets:
+        - thanos-store-0.thanos-store.thanos.svc.cluster.local:10902
+        - thanos-store-1.thanos-store.thanos.svc.cluster.local:10902
+        - thanos-store-2.thanos-store.thanos.svc.cluster.local:10902
+        labels:
+          component: store
+
+    # Kafka metrics
+    - job_name: 'kafka'
+      static_configs:
+      - targets:
+        - kafka-exporter.monitoring.svc.cluster.local:9308
+        labels:
+          service: kafka
+
+    # ClickHouse metrics
+    - job_name: 'clickhouse'
+      static_configs:
+      - targets:
+        - clickhouse-exporter.monitoring.svc.cluster.local:9116
+        labels:
+          service: clickhouse
+
+---
+# VMAgent configuration with remote write to all backends
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vmagent-remote-write-config
+  namespace: monitoring
+data:
+  vmagent.yml: |
+    global:
+      scrape_interval: 30s
+      scrape_timeout: 10s
+      external_labels:
+        cluster: gke-production
+        environment: production
+
+    # VMAgent can write to multiple endpoints
+    # Configuration is done via command-line flags in the StatefulSet

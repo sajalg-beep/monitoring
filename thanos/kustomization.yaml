@@ -1,0 +1,18 @@
+# Thanos Kustomization (separate namespace)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: thanos
+
+resources:
+- objstore-config.yaml
+- query/deployment.yaml
+- query-frontend/deployment.yaml
+- store/statefulset.yaml
+- receiver/statefulset.yaml
+- compactor/statefulset.yaml
+
+commonLabels:
+  app.kubernetes.io/managed-by: argocd
+  app.kubernetes.io/part-of: monitoring-stack
+  app.kubernetes.io/component: thanos

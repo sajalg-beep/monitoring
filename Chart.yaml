@@ -1,0 +1,40 @@
+apiVersion: v2
+name: enterprise-monitoring-stack
+description: Enterprise-grade monitoring stack with Victoria Metrics, Mimir, Thanos, and Grafana
+type: application
+version: 1.0.0
+appVersion: "1.0"
+keywords:
+  - monitoring
+  - metrics
+  - observability
+  - victoria-metrics
+  - mimir
+  - thanos
+  - grafana
+home: https://github.com/YOUR_ORG/monitoring
+sources:
+  - https://github.com/VictoriaMetrics/VictoriaMetrics
+  - https://github.com/grafana/mimir
+  - https://github.com/thanos-io/thanos
+  - https://github.com/grafana/grafana
+maintainers:
+  - name: Platform Team
+    email: platform@example.com
+dependencies:
+  - name: victoria-metrics-cluster
+    version: "0.11.x"
+    repository: https://victoriametrics.github.io/helm-charts/
+    condition: victoria-metrics.enabled
+  - name: mimir-distributed
+    version: "5.1.x"
+    repository: https://grafana.github.io/helm-charts
+    condition: mimir.enabled
+  - name: thanos
+    version: "1.17.x"
+    repository: https://charts.bitnami.com/bitnami
+    condition: thanos.enabled
+  - name: grafana
+    version: "7.3.x"
+    repository: https://grafana.github.io/helm-charts
+    condition: grafana.enabled
